@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <pthread.h>
 #include "server.h"
 #include "request.h"
 #include "response.h"
@@ -67,6 +68,15 @@ static void handle_client(int client_fd) {
     free(data);
 }
 
+/* runs in its own thread, one per client */
+static void *client_thread(void *arg) {
+    int client_fd = *(int *)arg;
+    free(arg);                      /* we own this memory, release it */
+    handle_client(client_fd);
+    close(client_fd);
+    return NULL;
+}
+
 int main(void) {
     int listen_fd = server_start(PORT);
     if (listen_fd == -1) {
@@ -81,8 +91,22 @@ int main(void) {
         if (client_fd == -1) {
             continue;
         }
-        handle_client(client_fd);
-        close(client_fd);
+
+        int *fd_ptr = malloc(sizeof(int));
+        if (fd_ptr == NULL) {
+            close(client_fd);
+            continue;
+        }
+        *fd_ptr = client_fd;
+
+        pthread_t tid;
+        if (pthread_create(&tid, NULL, client_thread, fd_ptr) != 0) {
+            perror("pthread_create");
+            free(fd_ptr);
+            close(client_fd);
+            continue;
+        }
+        pthread_detach(tid);
     }
 
     close(listen_fd);
